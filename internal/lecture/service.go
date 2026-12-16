@@ -140,10 +140,14 @@ func (s *Service) Delete(ctx context.Context, lectureID, ownerID string) error {
 }
 
 // Retry повторно запускает обработку лекции со статусом failed.
-// Алгоритм: проверяем статус → определяем источник → CreateTask в ядре →
-// SetCoreTaskProcessing в БД → возвращаем свежую лекцию.
 func (s *Service) Retry(ctx context.Context, lectureID, ownerID string) (Lecture, error) {
-	// Шаг 1: загружаем лекцию
+	// Захватываем ключ до чтения статуса, чтобы второй клик не повторил создание задачи.
+	key := [2]string{ownerID, lectureID}
+	_, duplicate := s.retrying.LoadOrStore(key, struct{}{})
+	if !duplicate {
+		defer s.retrying.Delete(key)
+	}
+
 	lec, err := s.repo.FindByID(ctx, lectureID)
 	if err != nil {
 		return Lecture{}, fmt.Errorf("lecture: Retry FindByID: %w", err)
@@ -151,46 +155,59 @@ func (s *Service) Retry(ctx context.Context, lectureID, ownerID string) (Lecture
 	if lec == nil {
 		return Lecture{}, ErrNotFound
 	}
-	// Проверка владельца ДО обращения к ядру (нельзя пересоздавать чужую задачу)
+	// Проверка владельца ДО обращения к ядру (нельзя пересоздавать/перезапускать чужую задачу)
 	if lec.OwnerID != ownerID {
 		return Lecture{}, ErrNotFound
 	}
-	if lec.Status != StatusFailed {
+	if duplicate || lec.Status != StatusFailed {
 		return Lecture{}, ErrNotFailed
 	}
 
-	// Шаг 2: определяем источник
-	if lec.S3Key == "" && lec.VideoURL == "" {
-		return Lecture{}, ErrNoRetrySource
+	taskID := lec.CoreTaskID
+	if taskID != "" {
+		retriedID, retryErr := s.core.RetryTask(ctx, taskID)
+		switch {
+		case errors.Is(retryErr, ErrRetryTaskFallback):
+			taskID = ""
+		case errors.Is(retryErr, ErrNotFailed):
+			return Lecture{}, ErrNotFailed
+		case retryErr != nil:
+			return Lecture{}, fmt.Errorf("lecture: Retry core.RetryTask: %w", retryErr)
+		case retriedID != taskID:
+			return Lecture{}, fmt.Errorf("lecture: Retry core.RetryTask: неожиданный task_id %q вместо %q", retriedID, taskID)
+		}
 	}
 
-	// Шаг 3: строим параметры и создаём задачу в ядре.
-	params := CreateTaskParams{
-		S3Key:    lec.S3Key,
-		VideoURL: lec.VideoURL,
-		Media:    lec.SourceKind,
-	}
-	newTaskID, err := s.core.CreateTask(ctx, params)
-	if err != nil {
-		return Lecture{}, fmt.Errorf("lecture: Retry core.CreateTask: %w", err)
+	// Новая задача допустима только при отсутствии старой или её сохранённого входа.
+	if taskID == "" {
+		if lec.S3Key == "" && lec.VideoURL == "" {
+			return Lecture{}, ErrNoRetrySource
+		}
+		params := CreateTaskParams{
+			S3Key:    lec.S3Key,
+			VideoURL: lec.VideoURL,
+			Media:    lec.SourceKind,
+		}
+		newTaskID, cerr := s.core.CreateTask(ctx, params)
+		if cerr != nil {
+			return Lecture{}, fmt.Errorf("lecture: Retry core.CreateTask: %w", cerr)
+		}
+		taskID = newTaskID
 	}
 
-	// Шаг 4: обновляем статус в БД
-	affected, err := s.repo.SetCoreTaskProcessing(ctx, lectureID, ownerID, newTaskID)
+	affected, err := s.repo.SetCoreTaskProcessing(ctx, lectureID, ownerID, taskID)
 	if err != nil {
 		return Lecture{}, fmt.Errorf("lecture: Retry SetCoreTaskProcessing: %w", err)
 	}
-	if affected == 0 {
-		return Lecture{}, ErrNotFound
-	}
-
-	// Шаг 5: возвращаем свежие данные
 	updated, err := s.repo.FindByID(ctx, lectureID)
 	if err != nil {
 		return Lecture{}, fmt.Errorf("lecture: Retry FindByID fresh: %w", err)
 	}
-	if updated == nil {
+	if updated == nil || updated.OwnerID != ownerID {
 		return Lecture{}, ErrNotFound
+	}
+	if affected == 0 {
+		return Lecture{}, ErrNotFailed
 	}
 	return *updated, nil
 }

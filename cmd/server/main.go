@@ -442,6 +442,20 @@ func (a *coreTasksAdapter) DeleteTask(ctx context.Context, coreTaskID string) er
 	return a.core.DeleteTask(ctx, coreTaskID)
 }
 
+func (a *coreTasksAdapter) RetryTask(ctx context.Context, coreTaskID string) (string, error) {
+	taskID, err := a.core.RetryTask(ctx, coreTaskID)
+	if err != nil {
+		if errors.Is(err, coreclient.ErrTaskNotFound) || errors.Is(err, coreclient.ErrTaskGone) {
+			return "", lecture.ErrRetryTaskFallback
+		}
+		if errors.Is(err, coreclient.ErrTaskConflict) {
+			return "", lecture.ErrNotFailed
+		}
+		return "", err
+	}
+	return taskID, nil
+}
+
 func (a *coreTasksAdapter) CreateTask(ctx context.Context, p lecture.CreateTaskParams) (string, error) {
 	return a.core.CreateTask(ctx, coreclient.CreateTaskParams{
 		S3Key:    p.S3Key,

@@ -383,6 +383,9 @@ type ClientInterface interface {
 	// GetTaskResultUrlApiV1TasksTaskIdResultUrlGet request
 	GetTaskResultUrlApiV1TasksTaskIdResultUrlGet(ctx context.Context, taskId string, params *GetTaskResultUrlApiV1TasksTaskIdResultUrlGetParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// RetryTask request
+	RetryTask(ctx context.Context, taskId string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetTaskTranscriptApiV1TasksTaskIdTranscriptGet request
 	GetTaskTranscriptApiV1TasksTaskIdTranscriptGet(ctx context.Context, taskId string, params *GetTaskTranscriptApiV1TasksTaskIdTranscriptGetParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -463,6 +466,18 @@ func (c *Client) GetTaskResultApiV1TasksTaskIdResultGet(ctx context.Context, tas
 
 func (c *Client) GetTaskResultUrlApiV1TasksTaskIdResultUrlGet(ctx context.Context, taskId string, params *GetTaskResultUrlApiV1TasksTaskIdResultUrlGetParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetTaskResultUrlApiV1TasksTaskIdResultUrlGetRequest(c.Server, taskId, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) RetryTask(ctx context.Context, taskId string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRetryTaskRequest(c.Server, taskId)
 	if err != nil {
 		return nil, err
 	}
@@ -764,6 +779,40 @@ func NewGetTaskResultUrlApiV1TasksTaskIdResultUrlGetRequest(server string, taskI
 	return req, nil
 }
 
+// NewRetryTaskRequest generates requests for RetryTask
+func NewRetryTaskRequest(server string, taskId string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "task_id", taskId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/tasks/%s/retry", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewGetTaskTranscriptApiV1TasksTaskIdTranscriptGetRequest generates requests for GetTaskTranscriptApiV1TasksTaskIdTranscriptGet
 func NewGetTaskTranscriptApiV1TasksTaskIdTranscriptGetRequest(server string, taskId string, params *GetTaskTranscriptApiV1TasksTaskIdTranscriptGetParams) (*http.Request, error) {
 	var err error
@@ -1009,6 +1058,9 @@ type ClientWithResponsesInterface interface {
 	// GetTaskResultUrlApiV1TasksTaskIdResultUrlGetWithResponse request
 	GetTaskResultUrlApiV1TasksTaskIdResultUrlGetWithResponse(ctx context.Context, taskId string, params *GetTaskResultUrlApiV1TasksTaskIdResultUrlGetParams, reqEditors ...RequestEditorFn) (*GetTaskResultUrlApiV1TasksTaskIdResultUrlGetResponse, error)
 
+	// RetryTaskWithResponse request
+	RetryTaskWithResponse(ctx context.Context, taskId string, reqEditors ...RequestEditorFn) (*RetryTaskResponse, error)
+
 	// GetTaskTranscriptApiV1TasksTaskIdTranscriptGetWithResponse request
 	GetTaskTranscriptApiV1TasksTaskIdTranscriptGetWithResponse(ctx context.Context, taskId string, params *GetTaskTranscriptApiV1TasksTaskIdTranscriptGetParams, reqEditors ...RequestEditorFn) (*GetTaskTranscriptApiV1TasksTaskIdTranscriptGetResponse, error)
 
@@ -1211,6 +1263,40 @@ func (r GetTaskResultUrlApiV1TasksTaskIdResultUrlGetResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetTaskResultUrlApiV1TasksTaskIdResultUrlGetResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RetryTaskResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *CreateTaskResponse
+	JSON404      *ErrorResponse
+	JSON409      *ErrorResponse
+	JSON410      *ErrorResponse
+	JSON422      *HTTPValidationError
+}
+
+// Status returns HTTPResponse.Status
+func (r RetryTaskResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RetryTaskResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RetryTaskResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -1429,6 +1515,15 @@ func (c *ClientWithResponses) GetTaskResultUrlApiV1TasksTaskIdResultUrlGetWithRe
 		return nil, err
 	}
 	return ParseGetTaskResultUrlApiV1TasksTaskIdResultUrlGetResponse(rsp)
+}
+
+// RetryTaskWithResponse request returning *RetryTaskResponse
+func (c *ClientWithResponses) RetryTaskWithResponse(ctx context.Context, taskId string, reqEditors ...RequestEditorFn) (*RetryTaskResponse, error) {
+	rsp, err := c.RetryTask(ctx, taskId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRetryTaskResponse(rsp)
 }
 
 // GetTaskTranscriptApiV1TasksTaskIdTranscriptGetWithResponse request returning *GetTaskTranscriptApiV1TasksTaskIdTranscriptGetResponse
@@ -1700,6 +1795,60 @@ func ParseGetTaskResultUrlApiV1TasksTaskIdResultUrlGetResponse(rsp *http.Respons
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest HTTPValidationError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRetryTaskResponse parses an HTTP response from a RetryTaskWithResponse call
+func ParseRetryTaskResponse(rsp *http.Response) (*RetryTaskResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RetryTaskResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest CreateTaskResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 410:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON410 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
 		var dest HTTPValidationError

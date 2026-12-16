@@ -8,6 +8,7 @@ package lecture
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 )
 
@@ -68,6 +69,9 @@ type Repository interface {
 type CoreTasks interface {
 	// DeleteTask удаляет задачу из ядра по ID задачи.
 	DeleteTask(ctx context.Context, coreTaskID string) error
+	// RetryTask перезапускает упавшую задачу в ядре по существующему ID задачи.
+	// При 404/410 возвращает ErrRetryTaskFallback (допускается legacy fallback на CreateTask).
+	RetryTask(ctx context.Context, coreTaskID string) (string, error)
 	// CreateTask создаёт новую задачу обработки в ядре.
 	CreateTask(ctx context.Context, p CreateTaskParams) (coreTaskID string, err error)
 }
@@ -94,15 +98,19 @@ var (
 	ErrNotFailed = errors.New("lecture: retry доступен только для failed")
 	// ErrNoRetrySource — нет источника для повторной обработки.
 	ErrNoRetrySource = errors.New("lecture: нет источника для повтора")
+	// ErrRetryTaskFallback — ядро не нашло задачу (404) или утратило её состояние (410);
+	// допускается legacy fallback на CreateTask с проверкой источника.
+	ErrRetryTaskFallback = errors.New("lecture: задача недоступна для retry по ID")
 	// ErrInvalidVisibility — неизвестное значение видимости (валидация на границе запроса).
 	ErrInvalidVisibility = errors.New("lecture: недопустимое значение видимости")
 )
 
 // Service — доменный сервис лекций. Содержит бизнес-логику управления лекциями.
 type Service struct {
-	repo Repository
-	core CoreTasks
-	now  func() time.Time
+	repo     Repository
+	core     CoreTasks
+	now      func() time.Time
+	retrying sync.Map
 }
 
 // NewService создаёт Service с зависимостями.

@@ -401,3 +401,108 @@ func TestCreateTask_StorageUnavailable(t *testing.T) {
 		t.Fatalf("ошибка сохранения входных данных: id=%q err=%v", id, err)
 	}
 }
+
+func TestRetryTask_OK(t *testing.T) {
+	var gotMethod, gotPath string
+	var gotBody []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod = r.Method
+		gotPath = r.URL.Path
+		gotBody, _ = io.ReadAll(r.Body)
+		writeJSON(w, http.StatusOK, CreateTaskResponse{TaskId: "task-123"})
+	}))
+	t.Cleanup(srv.Close)
+
+	id, err := newTestClient(t, srv.URL).RetryTask(context.Background(), "task-123")
+	if err != nil {
+		t.Fatalf("RetryTask: %v", err)
+	}
+	if id != "task-123" {
+		t.Fatalf("task_id = %q, ожидали task-123", id)
+	}
+	if gotMethod != http.MethodPost || gotPath != "/api/v1/tasks/task-123/retry" {
+		t.Fatalf("запрос = %s %s, ожидали POST /api/v1/tasks/task-123/retry", gotMethod, gotPath)
+	}
+	if len(gotBody) != 0 {
+		t.Fatalf("тело запроса должно быть пустым, получили %q", string(gotBody))
+	}
+}
+
+func TestRetryTask_MismatchedOrEmptyID(t *testing.T) {
+	for _, returnedID := range []string{"task-other", ""} {
+		t.Run("id="+returnedID, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				writeJSON(w, http.StatusOK, CreateTaskResponse{TaskId: returnedID})
+			}))
+			t.Cleanup(srv.Close)
+
+			id, err := newTestClient(t, srv.URL).RetryTask(context.Background(), "task-123")
+			if err == nil || id != "" {
+				t.Fatalf("ожидалась ошибка несовпадения task_id, получили id=%q err=%v", id, err)
+			}
+			if errors.Is(err, ErrTaskNotFound) || errors.Is(err, ErrTaskGone) || errors.Is(err, ErrTaskConflict) {
+				t.Fatalf("ошибка не должна классифицироваться как fallback/conflict: %v", err)
+			}
+		})
+	}
+}
+
+func TestRetryTask_StatusMapping(t *testing.T) {
+	tests := []struct {
+		name    string
+		code    int
+		wantErr error
+	}{
+		{name: "404_not_found", code: http.StatusNotFound, wantErr: ErrTaskNotFound},
+		{name: "410_gone", code: http.StatusGone, wantErr: ErrTaskGone},
+		{name: "409_conflict", code: http.StatusConflict, wantErr: ErrTaskConflict},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				writeJSON(w, tc.code, ErrorResponse{Detail: "detail"})
+			}))
+			t.Cleanup(srv.Close)
+
+			id, err := newTestClient(t, srv.URL).RetryTask(context.Background(), "task-123")
+			if id != "" || !errors.Is(err, tc.wantErr) {
+				t.Fatalf("код %d: id=%q err=%v, ожидали %v", tc.code, id, err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestRetryTask_ServerAndNetworkErrors(t *testing.T) {
+	for _, code := range []int{http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			writeJSON(w, code, ErrorResponse{Detail: "boom"})
+		}))
+		id, err := newTestClient(t, srv.URL).RetryTask(context.Background(), "task-123")
+		srv.Close()
+		if err == nil || id != "" {
+			t.Fatalf("код %d: ожидалась ошибка, получили id=%q err=%v", code, id, err)
+		}
+		if errors.Is(err, ErrTaskNotFound) || errors.Is(err, ErrTaskGone) || errors.Is(err, ErrTaskConflict) {
+			t.Fatalf("код %d не должен давать fallback/conflict: %v", code, err)
+		}
+	}
+
+	// Сетевая ошибка (закрытый сервер) — тоже без fallback.
+	closedSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	closedURL := closedSrv.URL
+	closedSrv.Close()
+	id, err := newTestClient(t, closedURL).RetryTask(context.Background(), "task-123")
+	if err == nil || id != "" {
+		t.Fatalf("сетевая ошибка: ожидалась ошибка, получили id=%q err=%v", id, err)
+	}
+	if errors.Is(err, ErrTaskNotFound) || errors.Is(err, ErrTaskGone) || errors.Is(err, ErrTaskConflict) {
+		t.Fatalf("сетевая ошибка не должна давать fallback/conflict: %v", err)
+	}
+}
+
+func TestRetryTask_EmptyTaskID(t *testing.T) {
+	c := newTestClient(t, "http://127.0.0.1:1")
+	if _, err := c.RetryTask(context.Background(), ""); err == nil {
+		t.Fatal("ожидалась ошибка на пустой task_id")
+	}
+}

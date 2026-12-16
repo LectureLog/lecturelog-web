@@ -17,6 +17,12 @@ var ErrTaskInputUnavailable = errors.New("coreclient: ядро временно 
 // ErrTaskNotFound возвращается, когда ядро отвечает 404 на запрос статуса задачи.
 var ErrTaskNotFound = errors.New("coreclient: задача не найдена")
 
+// ErrTaskGone возвращается, когда ядро отвечает 410 на retry задачи (чекпоинт/исходник утрачен).
+var ErrTaskGone = errors.New("coreclient: состояние задачи для повтора утрачено")
+
+// ErrTaskConflict возвращается, когда ядро отвечает 409 на retry задачи (задача не в статусе failed).
+var ErrTaskConflict = errors.New("coreclient: задача не может быть перезапущена в текущем состоянии")
+
 // ErrResultURLEmpty возвращается, когда ядро вернуло успешный ответ без ссылки на результат.
 var ErrResultURLEmpty = errors.New("coreclient: ядро вернуло пустую ссылку результата")
 
@@ -208,6 +214,37 @@ func (c *CoreClient) DeleteTask(ctx context.Context, taskID string) error {
 		return nil
 	}
 	return fmt.Errorf("coreclient: неожиданный код от ядра на удалении: %d", resp.StatusCode())
+}
+
+// RetryTask перезапускает упавшую задачу в ядре по существующему task_id без тела запроса
+// (POST /api/v1/tasks/{task_id}/retry), сохраняя накопленные чекпоинты ядра.
+// Успех — 200 с тем же task_id. 404 → ErrTaskNotFound, 410 → ErrTaskGone, 409 → ErrTaskConflict.
+func (c *CoreClient) RetryTask(ctx context.Context, taskID string) (string, error) {
+	if taskID == "" {
+		return "", fmt.Errorf("coreclient: пустой task_id для retry")
+	}
+
+	resp, err := c.api.RetryTaskWithResponse(ctx, taskID)
+	if err != nil {
+		return "", fmt.Errorf("coreclient: повтор задачи: %w", err)
+	}
+
+	if resp.JSON200 != nil {
+		if resp.JSON200.TaskId != taskID {
+			return "", fmt.Errorf("coreclient: ядро вернуло другой task_id на retry: ожидали %q, получили %q", taskID, resp.JSON200.TaskId)
+		}
+		return resp.JSON200.TaskId, nil
+	}
+
+	switch resp.StatusCode() {
+	case http.StatusNotFound:
+		return "", ErrTaskNotFound
+	case http.StatusGone:
+		return "", ErrTaskGone
+	case http.StatusConflict:
+		return "", ErrTaskConflict
+	}
+	return "", fmt.Errorf("coreclient: неожиданный код от ядра на retry: %d", resp.StatusCode())
 }
 
 // CookieStatus — доменный статус YouTube-cookies в ядре (без содержимого).
