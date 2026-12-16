@@ -12,6 +12,8 @@ import (
 	"time"
 )
 
+var ErrTaskInputUnavailable = errors.New("coreclient: ядро временно не может сохранить входные данные задачи (503)")
+
 // ErrTaskNotFound возвращается, когда ядро отвечает 404 на запрос статуса задачи.
 var ErrTaskNotFound = errors.New("coreclient: задача не найдена")
 
@@ -130,6 +132,9 @@ func (c *CoreClient) CreateTask(ctx context.Context, params CreateTaskParams) (s
 	}
 	if resp.JSON400 != nil {
 		return "", fmt.Errorf("coreclient: задача отклонена (400): %s", resp.JSON400.Detail)
+	}
+	if resp.JSON503 != nil {
+		return "", ErrTaskInputUnavailable
 	}
 	return "", fmt.Errorf("coreclient: неожиданный код от ядра на /tasks: %d", resp.StatusCode())
 }

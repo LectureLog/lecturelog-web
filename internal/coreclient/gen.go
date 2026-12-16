@@ -154,6 +154,12 @@ type TranscriptFailedError struct {
 	Error  string  `json:"error"`
 }
 
+// TranscriptGoneError defines model for TranscriptGoneError.
+type TranscriptGoneError struct {
+	Detail *string `json:"detail,omitempty"`
+	Error  string  `json:"error"`
+}
+
 // TranscriptInvalidFormatError defines model for TranscriptInvalidFormatError.
 type TranscriptInvalidFormatError struct {
 	Allowed []string `json:"allowed"`
@@ -1057,6 +1063,7 @@ type CreateTaskApiV1TasksPostResponse struct {
 	JSON200      *CreateTaskResponse
 	JSON400      *ErrorResponse
 	JSON422      *HTTPValidationError
+	JSON503      *ErrorResponse
 }
 
 // Status returns HTTPResponse.Status
@@ -1217,6 +1224,7 @@ type GetTaskTranscriptApiV1TasksTaskIdTranscriptGetResponse struct {
 	JSON400      *TranscriptInvalidFormatError
 	JSON404      *TranscriptNotFoundError
 	JSON409      *TranscriptFailedError
+	JSON410      *TranscriptGoneError
 	JSON422      *HTTPValidationError
 }
 
@@ -1537,6 +1545,13 @@ func ParseCreateTaskApiV1TasksPostResponse(rsp *http.Response) (*CreateTaskApiV1
 		}
 		response.JSON422 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
 	}
 
 	return response, nil
@@ -1739,6 +1754,13 @@ func ParseGetTaskTranscriptApiV1TasksTaskIdTranscriptGetResponse(rsp *http.Respo
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 410:
+		var dest TranscriptGoneError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON410 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
 		var dest HTTPValidationError

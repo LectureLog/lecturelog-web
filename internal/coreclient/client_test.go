@@ -387,3 +387,17 @@ func TestDeleteTask(t *testing.T) {
 		t.Fatalf("повторный DeleteTask (идемпотентность): %v", err)
 	}
 }
+
+func TestCreateTask_StorageUnavailable(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = io.WriteString(w, `{"detail":"internal storage detail"}`)
+	}))
+	defer srv.Close()
+	c := newTestClient(t, srv.URL)
+	id, err := c.CreateTask(context.Background(), CreateTaskParams{S3Key: "uploads/input.mp3"})
+	if id != "" || !errors.Is(err, ErrTaskInputUnavailable) || strings.Contains(err.Error(), "internal storage detail") {
+		t.Fatalf("ошибка сохранения входных данных: id=%q err=%v", id, err)
+	}
+}

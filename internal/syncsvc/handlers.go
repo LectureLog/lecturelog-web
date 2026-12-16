@@ -52,6 +52,9 @@ func (s *Service) HandleWebhook(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "неверный JSON", http.StatusBadRequest)
 		return
 	}
+	if payload.Status == "done" {
+		payload.Status = "ready"
+	}
 	if !isWebhookStatus(payload.Status) {
 		http.Error(w, "invalid status", http.StatusBadRequest)
 		return

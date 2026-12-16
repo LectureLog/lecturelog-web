@@ -399,3 +399,14 @@ func assertUpdate(t *testing.T, got updateCall, taskID, status, errorCode string
 			got.taskID, got.status, got.errorCode, taskID, status, errorCode)
 	}
 }
+
+func TestHandleWebhook_CoreDoneBecomesReady(t *testing.T) {
+	body := []byte(`{"error":null,"error_code":null,"status":"done","task_id":"task-1"}`)
+	repo := &mockRepo{}
+	svc := NewService(repo, &mockCore{}, "secret")
+	rec := performWebhook(svc, body, signWebhook(body, "secret"))
+	if rec.Code != http.StatusNoContent || len(repo.updates) != 1 {
+		t.Fatalf("код = %d, записей = %d", rec.Code, len(repo.updates))
+	}
+	assertUpdate(t, repo.updates[0], "task-1", "ready", "")
+}
